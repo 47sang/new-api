@@ -117,9 +117,12 @@ beforeEach(async () => {
     { updatedAt: Date.now() + 60_000 }
   )
 })
-afterEach(() => {
+afterEach(async () => {
   client.clear()
   useSystemConfigStore.getState().setConfig(previousConfig)
+  if (i18n.language !== 'en') {
+    await i18n.changeLanguage('en')
+  }
 })
 function renderPreview(other: LogOtherData, isAdmin = true, type?: number) {
   render(
@@ -408,6 +411,7 @@ test.each([
 )
 
 test('task log prices use localized unit labels from pricing metadata', async () => {
+  i18n.addResourceBundle('zh', 'translation', zh.translation)
   client.setQueryData(['pricing'], {
     data: [
       {
@@ -430,7 +434,7 @@ test('task log prices use localized unit labels from pricing metadata', async ()
     matched_tier: 'images',
   })
   expect(preview).toHaveTextContent('images · images $0.25/image')
-  await act(() => i18n.changeLanguage('zh-CN'))
+  await act(() => i18n.changeLanguage('zh'))
   expect(
     screen.getByRole('button', { name: /images · images/ })
   ).toHaveTextContent('images · images $0.25/张')

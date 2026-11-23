@@ -36,6 +36,7 @@ const data: RequestResponseLog = {
   is_completed: true,
   response_size: 300,
   status_code: 200,
+  session_id: '',
   created_at: 1700000000,
 }
 
@@ -92,7 +93,9 @@ describe('Log4ResponseView stats row cost item', () => {
     const costItem = screen.getByText('Cost:').parentElement
     expect(costItem).toHaveClass('inline-flex')
     expect(costItem).toHaveClass('items-center')
-    expect(screen.getByText('Subscription')).toBeInTheDocument()
+    // Subscription funding is an icon + aria-label / tooltip, not visible text.
+    expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
+    expect(screen.queryByText('Subscription')).not.toBeInTheDocument()
   })
 })
 

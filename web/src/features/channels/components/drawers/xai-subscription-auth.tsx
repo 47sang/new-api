@@ -198,7 +198,8 @@ export function XaiSubscriptionAuth({
       const data = res.data
       if (!data?.session_id) {
         setPhase('failed')
-        setFailure({ reason: data?.reason ?? 'rejected' })
+        // start 成功响应没有 reason；缺 session_id 视为协议拒绝。
+        setFailure({ reason: 'rejected' })
         return
       }
       setSessionId(data.session_id)
