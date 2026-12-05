@@ -8,8 +8,8 @@ COPY ./VERSION /build/VERSION
 RUN DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(cat /build/VERSION) bun run build
 
 FROM golang:1.26.10-alpine@sha256:9ce231b28998b32e116927c61aa5c406183061d4f3f2d61b292c88e7f6bdf7ca AS builder2
-# GOPROXY overridable for network-restricted environments (e.g. --build-arg GOPROXY=https://goproxy.cn,direct)
-ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
+# 可通过 --build-arg 覆盖；使用 | 分隔，确保代理网络错误时自动切换（逗号仅在 404/410 时切换）
+ARG GOPROXY=https://goproxy.cn|https://proxy.golang.org|direct
 ENV GOPROXY=${GOPROXY}
 ENV GO111MODULE=on CGO_ENABLED=0 GOWORK=off
 
