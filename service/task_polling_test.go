@@ -224,6 +224,94 @@ func seedPollingTask(t *testing.T, channelID int, publicID string, upstreamID st
 	return task
 }
 
+func TestFinalizeTerminalTaskExposesUsageLogTiming(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		status        model.TaskStatus
+		startTime     int64
+		wantSplit     bool
+		wantQueue     int
+		wantExecution int
+	}{
+		{name: "success records queue and execution", status: model.TaskStatusSuccess, startTime: 130, wantSplit: true, wantQueue: 30, wantExecution: 40},
+		{name: "failure records queue and execution", status: model.TaskStatusFailure, startTime: 130, wantSplit: true, wantQueue: 30, wantExecution: 40},
+		{name: "missing start leaves the split unknown", status: model.TaskStatusSuccess},
+		{name: "invalid start leaves the split unknown", status: model.TaskStatusSuccess, startTime: 180},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			const requestID = "request-task-timing"
+			task := &model.Task{
+				TaskID:     "task_public_timing",
+				Platform:   constant.TaskPlatform("kling"),
+				UserId:     1,
+				ChannelId:  101,
+				Action:     constant.TaskActionTextToVideo,
+				Status:     tc.status,
+				Progress:   "100%",
+				SubmitTime: 100,
+				StartTime:  tc.startTime,
+				FinishTime: 170,
+				PrivateData: model.TaskPrivateData{
+					Execution: &model.TaskExecutionSnapshot{RequestID: requestID},
+				},
+			}
+			require.NoError(t, model.DB.Create(task).Error)
+			log := &model.Log{
+				UserId: 1, Type: model.LogTypeConsume, RequestId: requestID,
+				Other: `{"is_task":true,"task_id":"task_public_timing","task_timing_pending":true}`,
+			}
+			require.NoError(t, model.LOG_DB.Create(log).Error)
+
+			finalizeTerminalTask(context.Background(), &mockAdaptor{}, task, &relaycommon.TaskInfo{Status: string(tc.status)})
+
+			logs, _, err := model.GetUserLogs(task.UserId, model.LogFilter{Type: model.LogTypeConsume}, 0, 10)
+			require.NoError(t, err)
+			require.Len(t, logs, 1)
+			updated := logs[0]
+			assert.Equal(t, 70, updated.UseTime)
+			var other map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(updated.Other, &other))
+			assert.Equal(t, true, other["is_task"])
+			assert.NotContains(t, other, "task_timing_pending")
+			timing, ok := other["task_timing"].(map[string]any)
+			require.True(t, ok)
+			if !tc.wantSplit {
+				assert.Empty(t, timing)
+			} else {
+				assert.Equal(t, float64(tc.wantQueue), timing["queue_seconds"])
+				assert.Equal(t, float64(tc.wantExecution), timing["execution_seconds"])
+			}
+		})
+	}
+}
+
+func TestUsageLogTimingEnrichmentSkipsHistoricalAndUnownedTasks(t *testing.T) {
+	truncate(t)
+	task := &model.Task{
+		TaskID: "task_owned", UserId: 1, Status: model.TaskStatusSuccess,
+		SubmitTime: 100, StartTime: 130, FinishTime: 170,
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+	logs := []*model.Log{
+		{UserId: 1, Type: model.LogTypeConsume, Other: `{"task_id":"task_owned","task_timing_pending":true}`},
+		{UserId: 1, Type: model.LogTypeConsume, Other: `{"task_id":"task_owned"}`},
+		{UserId: 2, Type: model.LogTypeConsume, Other: `{"task_id":"task_owned","task_timing_pending":true}`},
+	}
+	require.NoError(t, model.LOG_DB.Create(&logs).Error)
+
+	owned, _, err := model.GetUserLogs(1, model.LogFilter{Type: model.LogTypeConsume}, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, owned, 2)
+	assert.Equal(t, 0, owned[0].UseTime)
+	assert.Equal(t, 70, owned[1].UseTime)
+
+	foreign, _, err := model.GetUserLogs(2, model.LogFilter{Type: model.LogTypeConsume}, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, foreign, 1)
+	assert.Zero(t, foreign[0].UseTime)
+}
+
 func TestUpdateVideoTasksDefaultSleepWaitsBetweenTasks(t *testing.T) {
 	truncate(t)
 

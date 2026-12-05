@@ -355,6 +355,11 @@ export interface LogOtherData {
   // The inline result was not persisted, so no artifact can be retrieved.
   result_discarded?: boolean
   task_id?: string
+  task_timing_pending?: boolean
+  task_timing?: {
+    queue_seconds?: number
+    execution_seconds?: number
+  }
   reason?: string
   // Subscription billing fields
   subscription_plan_id?: string

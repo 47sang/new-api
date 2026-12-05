@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -149,12 +150,89 @@ func FormatLogsForUser(logs []*Log) {
 	}
 }
 
+// populateTaskLogTimings 在读取时补齐新任务的最终耗时，避免依赖日志库的更新能力。
+// 只有提交时带有 pending 标记的日志才会参与，历史日志保持原值。
+func populateTaskLogTimings(logs []*Log) error {
+	type taskLogRef struct {
+		logIndex int
+		taskID   string
+		other    map[string]json.RawMessage
+	}
+	refs := make([]taskLogRef, 0)
+	for i, log := range logs {
+		if log == nil {
+			continue
+		}
+		var other map[string]json.RawMessage
+		if err := common.UnmarshalJsonStr(log.Other, &other); err != nil {
+			continue
+		}
+		var pending bool
+		if err := common.Unmarshal(other["task_timing_pending"], &pending); err != nil || !pending {
+			continue
+		}
+		var taskID string
+		if err := common.Unmarshal(other["task_id"], &taskID); err != nil || taskID == "" {
+			continue
+		}
+		refs = append(refs, taskLogRef{logIndex: i, taskID: taskID, other: other})
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+
+	taskIDs := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		taskIDs = append(taskIDs, ref.taskID)
+	}
+	var tasks []*Task
+	if err := DB.Select("task_id", "user_id", "status", "submit_time", "start_time", "finish_time").
+		Where("task_id IN ?", taskIDs).Find(&tasks).Error; err != nil {
+		return err
+	}
+	taskByID := make(map[string]*Task, len(tasks))
+	for _, task := range tasks {
+		taskByID[task.TaskID] = task
+	}
+
+	for _, ref := range refs {
+		log := logs[ref.logIndex]
+		task := taskByID[ref.taskID]
+		if task == nil || task.UserId != log.UserId {
+			continue
+		}
+		total, timing, ok := task.Timing()
+		if !ok {
+			continue
+		}
+		timingJSON, err := common.Marshal(timing)
+		if err != nil {
+			return err
+		}
+		ref.other["task_timing"] = timingJSON
+		delete(ref.other, "task_timing_pending")
+		otherJSON, err := common.Marshal(ref.other)
+		if err != nil {
+			return err
+		}
+		log.UseTime = total
+		log.Other = string(otherJSON)
+	}
+	return nil
+}
+
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 	order := "id desc"
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("")
 	}
 	err = LOG_DB.Model(&Log{}).Where("token_id = ?", tokenId).Order(order).Limit(common.MaxRecentItems).Find(&logs).Error
+	if err != nil {
+		return logs, err
+	}
+	if err = populateTaskLogTimings(logs); err != nil {
+		return logs, err
+	}
 	formatUserLogs(logs, 0)
 	return logs, err
 }
@@ -164,6 +242,9 @@ func GetLogById(logId int) (*Log, error) {
 	var log Log
 	err := LOG_DB.First(&log, logId).Error
 	if err != nil {
+		return nil, err
+	}
+	if err = populateTaskLogTimings([]*Log{&log}); err != nil {
 		return nil, err
 	}
 	return &log, nil
@@ -639,6 +720,9 @@ func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int
 	if err != nil {
 		return nil, 0, err
 	}
+	if err = populateTaskLogTimings(logs); err != nil {
+		return logs, total, err
+	}
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		assignDisplayLogIds(logs, startIdx)
 	}
@@ -706,6 +790,9 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 	if err != nil {
 		common.SysError(common.LogText("failed to search user logs: %s", err.Error()))
 		return nil, 0, common.NewMessage("Failed to query logs")
+	}
+	if err = populateTaskLogTimings(logs); err != nil {
+		return logs, total, err
 	}
 
 	formatUserLogs(logs, startIdx)

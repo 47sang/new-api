@@ -64,7 +64,11 @@ function makeLog(other: LogOtherData): UsageLog {
   }
 }
 
-function renderDetails(other: LogOtherData, promptTokens = 0): QueryClient {
+function renderDetails(
+  other: LogOtherData,
+  promptTokens = 0,
+  useTime = 0
+): QueryClient {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -79,7 +83,11 @@ function renderDetails(other: LogOtherData, promptTokens = 0): QueryClient {
   render(
     <QueryClientProvider client={queryClient}>
       <DetailsDialog
-        log={{ ...makeLog(other), prompt_tokens: promptTokens }}
+        log={{
+          ...makeLog(other),
+          prompt_tokens: promptTokens,
+          use_time: useTime,
+        }}
         isAdmin={false}
         isRoot={false}
         open
@@ -106,6 +114,21 @@ test('shows the recorded request and response models in log details', () => {
   expect(rowValue('Request Model')).toBe('requested-model')
   expect(rowValue('Upstream Model')).toBe('mapped-model')
   expect(screen.getByText('unexpected-model')).toBeVisible()
+  queryClient.clear()
+})
+
+test('shows task queue and execution durations in log details', () => {
+  const queryClient = renderDetails(
+    {
+      is_task: true,
+      task_timing: { queue_seconds: 30, execution_seconds: 40 },
+    },
+    0,
+    70
+  )
+  expect(rowValue('Response Time')).toBe('1m 10s')
+  expect(rowValue('Queue time')).toBe('30.0s')
+  expect(rowValue('Execution time')).toBe('40.0s')
   queryClient.clear()
 })
 

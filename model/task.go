@@ -73,6 +73,26 @@ type Task struct {
 	Data        json.RawMessage `json:"data" gorm:"type:json"`
 }
 
+type TaskTiming struct {
+	QueueSeconds     *int `json:"queue_seconds,omitempty"`
+	ExecutionSeconds *int `json:"execution_seconds,omitempty"`
+}
+
+// Timing 返回任务从提交到结束的总耗时，以及可观测到的排队和执行耗时。
+// 开始时间缺失或时间顺序异常时，只返回总耗时，不伪造阶段拆分。
+func (t *Task) Timing() (int, TaskTiming, bool) {
+	if t == nil || (t.Status != TaskStatusSuccess && t.Status != TaskStatusFailure) || t.SubmitTime <= 0 || t.FinishTime < t.SubmitTime {
+		return 0, TaskTiming{}, false
+	}
+	total := int(t.FinishTime - t.SubmitTime)
+	if t.StartTime < t.SubmitTime || t.FinishTime < t.StartTime {
+		return total, TaskTiming{}, true
+	}
+	queue := int(t.StartTime - t.SubmitTime)
+	execution := int(t.FinishTime - t.StartTime)
+	return total, TaskTiming{QueueSeconds: &queue, ExecutionSeconds: &execution}, true
+}
+
 func (t *Task) SetData(data any) {
 	b, _ := common.Marshal(data)
 	t.Data = json.RawMessage(b)

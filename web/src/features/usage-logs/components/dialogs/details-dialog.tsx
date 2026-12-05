@@ -779,7 +779,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
-          {showTiming && props.log.use_time > 0 && (
+          {showTiming && (props.log.use_time > 0 || other?.task_timing) && (
             <DetailRow
               label={t('Response Time')}
               value={
@@ -813,6 +813,28 @@ export function DetailsDialog(props: DetailsDialogProps) {
                 </span>
               }
             />
+          )}
+          {other?.task_timing && (
+            <>
+              <DetailRow
+                label={t('Queue time')}
+                value={
+                  other.task_timing.queue_seconds != null
+                    ? formatUseTime(other.task_timing.queue_seconds)
+                    : '—'
+                }
+                mono
+              />
+              <DetailRow
+                label={t('Execution time')}
+                value={
+                  other.task_timing.execution_seconds != null
+                    ? formatUseTime(other.task_timing.execution_seconds)
+                    : '—'
+                }
+                mono
+              />
+            </>
           )}
         </div>
 

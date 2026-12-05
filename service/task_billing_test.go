@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
@@ -443,6 +444,59 @@ func TestLogTaskConsumptionMarksInlineResultsAndDiscardedArtifacts(t *testing.T)
 				assert.NotContains(t, other, "result_discarded")
 			} else {
 				assert.Equal(t, true, other["result_discarded"])
+			}
+		})
+	}
+}
+
+func TestLogTaskConsumptionMarksNewAsyncTasksForTimingEnrichment(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		action      string
+		status      model.TaskStatus
+		startTime   int64
+		finishTime  int64
+		wantPending bool
+		wantTiming  bool
+		wantUseTime int
+	}{
+		{name: "pending async video task", action: constant.TaskActionTextToVideo, status: model.TaskStatusInProgress, wantPending: true},
+		{name: "immediate video success", action: constant.TaskActionTextToVideo, status: model.TaskStatusSuccess, startTime: 130, finishTime: 170, wantTiming: true, wantUseTime: 70},
+		{name: "non-video task keeps the existing timing", action: "MUSIC", status: model.TaskStatusInProgress},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			const userID, channelID = 44, 44
+			seedUser(t, userID, 10_000)
+			seedChannel(t, channelID)
+			task := makeTask(userID, channelID, 100, 0, BillingSourceWallet, 0)
+			task.Status = tc.status
+			task.Action = tc.action
+			task.SubmitTime = 100
+			task.StartTime = tc.startTime
+			task.FinishTime = tc.finishTime
+			info := &relaycommon.RelayInfo{
+				UserId: userID, OriginModelName: "test-model", UsingGroup: "default",
+				ChannelMeta:   &relaycommon.ChannelMeta{ChannelId: channelID},
+				TaskRelayInfo: &relaycommon.TaskRelayInfo{Action: "text_to_video"},
+				PriceData:     types.PriceData{ModelPrice: 0.02, Quota: 100, GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1}},
+			}
+
+			log := callLogTaskConsumption(t, info, task)
+
+			assert.Equal(t, tc.wantUseTime, log.UseTime)
+			var other map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
+			assert.Equal(t, tc.wantPending, other["task_timing_pending"] == true)
+			if tc.wantPending {
+				assert.NotContains(t, other, "task_timing")
+			} else if tc.wantTiming {
+				timing, ok := other["task_timing"].(map[string]any)
+				require.True(t, ok)
+				assert.Equal(t, float64(30), timing["queue_seconds"])
+				assert.Equal(t, float64(40), timing["execution_seconds"])
+			} else {
+				assert.NotContains(t, other, "task_timing")
 			}
 		})
 	}

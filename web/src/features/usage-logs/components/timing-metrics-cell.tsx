@@ -55,6 +55,7 @@ interface TimingMetricsCellProps {
   completionTokens: number
   frtMs?: number
   isStream: boolean
+  taskTiming?: LogOtherData['task_timing']
   className?: string
   /**
    * `bar` (default) draws a full-height color segment beside the labels,
@@ -64,6 +65,11 @@ interface TimingMetricsCellProps {
    */
   indicator?: 'bar' | 'dot'
   compact?: boolean
+}
+
+function formatTaskPhaseTime(seconds: number | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '—'
+  return formatUseTime(seconds)
 }
 
 export function TimingMetricsCell(props: TimingMetricsCellProps) {
@@ -83,6 +89,38 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
   const firstTokenLabel =
     firstTokenSeconds == null ? t('N/A') : formatUseTime(firstTokenSeconds)
   const totalTimeLabel = formatUseTime(props.useTimeSec)
+  const timingRows: Array<{
+    label: string
+    value: string
+    variant: StatusVariant
+  }> = [
+    {
+      label: props.taskTiming ? t('Total') : t('Duration'),
+      value: totalTimeLabel,
+      variant: totalTimeVariant,
+    },
+  ]
+  if (props.taskTiming) {
+    timingRows.push(
+      {
+        label: t('Queue time'),
+        value: formatTaskPhaseTime(props.taskTiming.queue_seconds),
+        variant: 'neutral',
+      },
+      {
+        label: t('Execution time'),
+        value: formatTaskPhaseTime(props.taskTiming.execution_seconds),
+        variant: 'neutral',
+      }
+    )
+  }
+  if (showFirstToken) {
+    timingRows.unshift({
+      label: t('First token'),
+      value: firstTokenLabel,
+      variant: firstTokenVariant,
+    })
+  }
 
   const labels = (
     <div
@@ -92,40 +130,23 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
           'min-h-0 flex-row flex-wrap items-center gap-x-2.5 gap-y-1'
       )}
     >
-      {showFirstToken && (
-        <div className='flex items-baseline gap-1.5'>
+      {timingRows.map((row) => (
+        <div key={row.label} className='flex items-baseline gap-1.5'>
           {indicator === 'dot' && (
             <span
               aria-hidden
               className={cn(
                 'size-1.5 shrink-0 rounded-full',
-                dotColorMap[firstTokenVariant]
+                dotColorMap[row.variant]
               )}
             />
           )}
-          <span className='text-muted-foreground shrink-0'>
-            {t('First token')}
-          </span>
-          <span className={cn('tabular-nums', textColorMap[firstTokenVariant])}>
-            {firstTokenLabel}
+          <span className='text-muted-foreground shrink-0'>{row.label}</span>
+          <span className={cn('tabular-nums', textColorMap[row.variant])}>
+            {row.value}
           </span>
         </div>
-      )}
-      <div className='flex items-baseline gap-1.5'>
-        {indicator === 'dot' && (
-          <span
-            aria-hidden
-            className={cn(
-              'size-1.5 shrink-0 rounded-full',
-              dotColorMap[totalTimeVariant]
-            )}
-          />
-        )}
-        <span className='text-muted-foreground shrink-0'>{t('Duration')}</span>
-        <span className={cn('tabular-nums', textColorMap[totalTimeVariant])}>
-          {totalTimeLabel}
-        </span>
-      </div>
+      ))}
     </div>
   )
 

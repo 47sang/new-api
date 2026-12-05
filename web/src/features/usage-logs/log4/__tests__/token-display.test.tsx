@@ -111,6 +111,12 @@ function hasTextContent(content: string): boolean {
   )
 }
 
+function expectTimingRow(label: string, value: string): void {
+  const row = screen.getByText(label).parentElement
+  expect(row).toHaveTextContent(label)
+  expect(row).toHaveTextContent(value)
+}
+
 beforeEach(() => {
   vi.stubGlobal(
     'IntersectionObserver',
@@ -128,6 +134,89 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+describe('Log4Table task timing display', () => {
+  test('shows total, queue and execution durations for a finished video task', async () => {
+    mockedGetUserLogs.mockResolvedValue(
+      asLogsResponse({
+        success: true,
+        message: '',
+        data: {
+          items: [
+            buildLog({
+              use_time: 70,
+              is_stream: false,
+              other: JSON.stringify({
+                is_task: true,
+                task_timing: { queue_seconds: 30, execution_seconds: 40 },
+              }),
+            }),
+          ],
+          total: 1,
+          page: 1,
+          page_size: 3,
+        },
+      })
+    )
+    renderTable()
+
+    await waitFor(() => expectTimingRow('Total', '1m 10s'))
+    expectTimingRow('Queue time', '30.0s')
+    expectTimingRow('Execution time', '40.0s')
+  })
+
+  test('shows unknown phase durations when the task start was not observed', async () => {
+    mockedGetUserLogs.mockResolvedValue(
+      asLogsResponse({
+        success: true,
+        message: '',
+        data: {
+          items: [
+            buildLog({
+              use_time: 70,
+              is_stream: false,
+              other: JSON.stringify({ is_task: true, task_timing: {} }),
+            }),
+          ],
+          total: 1,
+          page: 1,
+          page_size: 3,
+        },
+      })
+    )
+    renderTable()
+
+    await waitFor(() => expectTimingRow('Total', '1m 10s'))
+    expectTimingRow('Queue time', '—')
+    expectTimingRow('Execution time', '—')
+  })
+
+  test('keeps the original duration display for historical task logs', async () => {
+    mockedGetUserLogs.mockResolvedValue(
+      asLogsResponse({
+        success: true,
+        message: '',
+        data: {
+          items: [
+            buildLog({
+              use_time: 70,
+              is_stream: false,
+              other: JSON.stringify({ is_task: true }),
+            }),
+          ],
+          total: 1,
+          page: 1,
+          page_size: 3,
+        },
+      })
+    )
+    renderTable()
+
+    await waitFor(() => expectTimingRow('Duration', '1m 10s'))
+    expect(hasTextContent('Queue time')).toBe(false)
+    expect(hasTextContent('Execution time')).toBe(false)
+  })
 })
 
 describe('Log4Table token breakdown display', () => {

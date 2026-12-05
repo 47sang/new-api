@@ -278,6 +278,7 @@ export function useLog4Columns(isAdmin: boolean): ColumnDef<UsageLog>[] {
             completionTokens={log.completion_tokens}
             frtMs={other?.frt}
             isStream={log.is_stream}
+            taskTiming={other?.task_timing}
           />
         )
       },
