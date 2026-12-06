@@ -108,7 +108,7 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
         variant: 'neutral',
       },
       {
-        label: t('Execution time'),
+        label: t('Generation time'),
         value: formatTaskPhaseTime(props.taskTiming.execution_seconds),
         variant: 'neutral',
       }

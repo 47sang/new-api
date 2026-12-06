@@ -128,7 +128,7 @@ test('shows task queue and execution durations in log details', () => {
   )
   expect(rowValue('Response Time')).toBe('1m 10s')
   expect(rowValue('Queue time')).toBe('30.0s')
-  expect(rowValue('Execution time')).toBe('40.0s')
+  expect(rowValue('Generation time')).toBe('40.0s')
   queryClient.clear()
 })
 

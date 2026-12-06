@@ -2613,7 +2613,7 @@
     "Expires {{time}}": "{{time}} 過期",
     "Expires at": "到期時間",
     "Expires in": "剩餘到期時間",
-    "Execution time": "執行耗時",
+    "Generation time": "生成耗時",
     "Explicit cache storage charges": "顯式快取儲存費",
     "Export": "匯出",
     "Export logs": "匯出日誌",

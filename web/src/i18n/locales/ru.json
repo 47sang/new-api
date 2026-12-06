@@ -2613,7 +2613,7 @@
     "Expires {{time}}": "Истекает {{time}}",
     "Expires at": "Истекает",
     "Expires in": "До истечения",
-    "Execution time": "Время выполнения",
+    "Generation time": "Время генерации",
     "Explicit cache storage charges": "Стоимость хранения явного кеша",
     "Export": "Экспорт",
     "Export logs": "Экспорт журналов",

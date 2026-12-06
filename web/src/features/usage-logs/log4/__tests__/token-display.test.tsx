@@ -163,7 +163,7 @@ describe('Log4Table task timing display', () => {
 
     await waitFor(() => expectTimingRow('Total', '1m 10s'))
     expectTimingRow('Queue time', '30.0s')
-    expectTimingRow('Execution time', '40.0s')
+    expectTimingRow('Generation time', '40.0s')
   })
 
   test('shows unknown phase durations when the task start was not observed', async () => {
@@ -189,7 +189,7 @@ describe('Log4Table task timing display', () => {
 
     await waitFor(() => expectTimingRow('Total', '1m 10s'))
     expectTimingRow('Queue time', '—')
-    expectTimingRow('Execution time', '—')
+    expectTimingRow('Generation time', '—')
   })
 
   test('keeps the original duration display for historical task logs', async () => {
@@ -215,7 +215,7 @@ describe('Log4Table task timing display', () => {
 
     await waitFor(() => expectTimingRow('Duration', '1m 10s'))
     expect(hasTextContent('Queue time')).toBe(false)
-    expect(hasTextContent('Execution time')).toBe(false)
+    expect(hasTextContent('Generation time')).toBe(false)
   })
 })
 

@@ -826,7 +826,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
                 mono
               />
               <DetailRow
-                label={t('Execution time')}
+                label={t('Generation time')}
                 value={
                   other.task_timing.execution_seconds != null
                     ? formatUseTime(other.task_timing.execution_seconds)

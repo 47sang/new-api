@@ -2613,7 +2613,7 @@
     "Expires {{time}}": "Expire le {{time}}",
     "Expires at": "Expire le",
     "Expires in": "Expire dans",
-    "Execution time": "Temps d'exécution",
+    "Generation time": "Temps de génération",
     "Explicit cache storage charges": "Frais de stockage du cache explicite",
     "Export": "Exporter",
     "Export logs": "Exporter les journaux",

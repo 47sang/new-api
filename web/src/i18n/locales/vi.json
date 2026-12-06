@@ -2613,7 +2613,7 @@
     "Expires {{time}}": "Hết hạn lúc {{time}}",
     "Expires at": "Hết hạn lúc",
     "Expires in": "Còn lại",
-    "Execution time": "Thời gian thực hiện",
+    "Generation time": "Thời gian tạo",
     "Explicit cache storage charges": "Phí lưu trữ bộ nhớ đệm tường minh",
     "Export": "Xuất",
     "Export logs": "Xuất nhật ký",

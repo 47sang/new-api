@@ -25,13 +25,15 @@ const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { createAppQueryClient } = await import('@/lib/query-client')
 
-const { getTaskResultPreview } = await import('../../api')
+const { getTaskArtifacts, getTaskResultPreview } = await import('../../api')
 const { Log4GenerationDetailView } = await import('../log4-generation-detail-view')
 
 vi.mock('../../api', () => ({
+  getTaskArtifacts: vi.fn(),
   getTaskResultPreview: vi.fn(),
 }))
 
+const mockedArtifacts = vi.mocked(getTaskArtifacts)
 const mockedPreview = vi.mocked(getTaskResultPreview)
 
 const i18n = createInstance()
@@ -95,9 +97,25 @@ const log = {
   upstream_request_id: '',
 }
 
-function renderView() {
+function renderView(
+  options: {
+    resultURL?: string
+    pluginKey?: string
+  } = {}
+) {
   const queryClient = createAppQueryClient()
   queryClient.setDefaultOptions({ queries: { retry: false } })
+  mockedPreview.mockResolvedValue({
+    success: true,
+    message: '',
+    data: {
+      task_id: 'task_abc',
+      status: 'SUCCESS',
+      result_url:
+        options.resultURL ?? 'https://cdn.example/out.mp4?sig=1',
+      format: 'mp4',
+    },
+  })
   return render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={queryClient}>
@@ -109,7 +127,19 @@ function renderView() {
           }}
           data={data}
           log={log as never}
-          other={{ request_path: '/v1/videos' }}
+          other={{
+            request_path: '/v1/videos',
+            ...(options.pluginKey
+              ? {
+                  admin_info: {
+                    task_plugin: {
+                      key: options.pluginKey,
+                      name: options.pluginKey,
+                    },
+                  },
+                }
+              : {}),
+          }}
         />
       </QueryClientProvider>
     </I18nextProvider>
@@ -117,6 +147,18 @@ function renderView() {
 }
 
 beforeEach(() => {
+  mockedArtifacts.mockReset()
+  mockedArtifacts.mockResolvedValue({
+    artifacts: [
+      {
+        key: 'video',
+        type: 'video',
+        mime_type: 'video/mp4',
+        content_url:
+          'http://127.0.0.1:3000/v1/tasks/task_abc/artifacts/video/content?access=signed',
+      },
+    ],
+  })
   mockedPreview.mockReset()
   mockedPreview.mockResolvedValue({
     success: true,
@@ -154,13 +196,64 @@ describe('Log4GenerationDetailView', () => {
     expect(screen.getByText('A cat walks across the room')).toBeInTheDocument()
 
     const jsonButtons = screen.getAllByRole('button', { name: 'JSON' })
-    await user.click(jsonButtons[0])
+    const firstJsonButton = jsonButtons.at(0)
+    const lastJsonButton = jsonButtons.at(-1)
+    if (!firstJsonButton || !lastJsonButton) {
+      throw new Error('Expected request and result JSON buttons')
+    }
+    await user.click(firstJsonButton)
     expect(
       screen.getByText(/"prompt": "A cat walks across the room"/)
     ).toBeInTheDocument()
 
-    await user.click(jsonButtons[jsonButtons.length - 1])
+    await user.click(lastJsonButton)
     expect(screen.getByText(/"task_id": "task_abc"/)).toBeInTheDocument()
+  })
+
+  test('uses same-origin artifact URL for ark_nlapi_video self proxy', async () => {
+    renderView({
+      pluginKey: 'ark_nlapi_video',
+      resultURL: 'http://localhost:3000/v1/videos/task_abc/content',
+    })
+
+    await waitFor(() => {
+      const video = document.querySelector('video')
+      expect(video).toHaveAttribute(
+        'src',
+        `${window.location.origin}/v1/tasks/task_abc/artifacts/video/content?access=signed`
+      )
+    })
+    expect(getTaskArtifacts).toHaveBeenCalledWith('task_abc')
+  })
+
+  test('keeps direct CDN URL for ark_nlapi_video without artifact lookup', async () => {
+    renderView({
+      pluginKey: 'ark_nlapi_video',
+      resultURL: 'https://cdn.example/out.mp4?sig=1',
+    })
+
+    await waitFor(() => {
+      expect(document.querySelector('video')).toHaveAttribute(
+        'src',
+        'https://cdn.example/out.mp4?sig=1'
+      )
+    })
+    expect(getTaskArtifacts).not.toHaveBeenCalled()
+  })
+
+  test('does not change preview behavior for other plugins', async () => {
+    renderView({
+      pluginKey: 'doubao',
+      resultURL: 'http://localhost:3000/v1/videos/task_abc/content',
+    })
+
+    await waitFor(() => {
+      expect(document.querySelector('video')).toHaveAttribute(
+        'src',
+        'http://localhost:3000/v1/videos/task_abc/content'
+      )
+    })
+    expect(getTaskArtifacts).not.toHaveBeenCalled()
   })
 
   test('shows the prompt with reference and generated image previews', async () => {

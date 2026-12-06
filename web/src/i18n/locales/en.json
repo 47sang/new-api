@@ -2613,7 +2613,7 @@
     "Expires {{time}}": "Expires {{time}}",
     "Expires at": "Expires at",
     "Expires in": "Expires in",
-    "Execution time": "Execution time",
+    "Generation time": "Generation time",
     "Explicit cache storage charges": "Explicit cache storage charges",
     "Export": "Export",
     "Export logs": "Export logs",

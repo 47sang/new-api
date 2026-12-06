@@ -34,7 +34,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { cn } from '@/lib/utils'
 
-import { getTaskResultPreview } from '../api'
+import { getTaskArtifacts, getTaskResultPreview } from '../api'
 import { JsonBlock } from '../components/json-block'
 import { TASK_STATUS } from '../constants'
 import type { UsageLog } from '../data/schema'
@@ -60,6 +60,43 @@ const VIDEO_STATUS_TO_TASK_STATUS: Record<string, string> = {
   completed: TASK_STATUS.SUCCESS,
   failed: TASK_STATUS.FAILURE,
   unknown: TASK_STATUS.UNKNOWN,
+}
+
+const ARK_NLAPI_PLUGIN_KEY = 'ark_nlapi_video'
+
+function isTaskContentURL(rawURL: string, taskId: string): boolean {
+  try {
+    const parsed = new URL(rawURL, window.location.origin)
+    const encodedTaskId = encodeURIComponent(taskId)
+    return (
+      parsed.pathname === `/v1/videos/${encodedTaskId}/content` ||
+      (parsed.pathname.startsWith(
+        `/v1/tasks/${encodedTaskId}/artifacts/`
+      ) &&
+        parsed.pathname.endsWith('/content'))
+    )
+  } catch {
+    return false
+  }
+}
+
+function resolveSameOriginArtifactURL(
+  rawURL: string,
+  taskId: string
+): string | null {
+  try {
+    const parsed = new URL(rawURL, window.location.origin)
+    const prefix = `/v1/tasks/${encodeURIComponent(taskId)}/artifacts/`
+    if (!parsed.pathname.startsWith(prefix) || !parsed.pathname.endsWith('/content')) {
+      return null
+    }
+    const current = new URL(window.location.origin)
+    current.pathname = parsed.pathname
+    current.search = parsed.search
+    return current.toString()
+  } catch {
+    return null
+  }
 }
 
 function ViewModeToggle<T extends string>(props: {
@@ -375,6 +412,31 @@ export function Log4GenerationDetailView(props: {
   const previewStatus =
     taskPreviewQuery.data?.status || props.response?.task?.status || ''
   const resultURL = taskPreviewQuery.data?.result_url ?? ''
+  const pluginKey = props.other.admin_info?.task_plugin?.key ?? ''
+  const needsArkArtifact =
+    pluginKey === ARK_NLAPI_PLUGIN_KEY &&
+    !!taskId &&
+    (!resultURL || isTaskContentURL(resultURL, taskId))
+  const artifactQuery = useQuery({
+    queryKey: ['log4-task-artifacts', taskId],
+    queryFn: () => getTaskArtifacts(taskId),
+    enabled:
+      needsArkArtifact &&
+      (previewStatus === TASK_STATUS.SUCCESS || previewStatus === 'completed'),
+    staleTime: 30_000,
+    retry: false,
+    meta: { errorToast: false },
+  })
+  const artifactURL = useMemo(() => {
+    if (!needsArkArtifact) return ''
+    const video = artifactQuery.data?.artifacts.find(
+      (artifact) => artifact.type === 'video'
+    )
+    return video
+      ? (resolveSameOriginArtifactURL(video.content_url, taskId) ?? '')
+      : ''
+  }, [artifactQuery.data, needsArkArtifact, taskId])
+  const previewURL = artifactURL || resultURL
   const prettyRequest = useMemo(
     () => formatJsonBody(props.data.request_body),
     [props.data.request_body]
@@ -474,8 +536,11 @@ export function Log4GenerationDetailView(props: {
           copyToClipboard={copyToClipboard}
           taskId={taskId}
           previewStatus={previewStatus}
-          resultURL={resultURL}
-          isPreviewLoading={taskPreviewQuery.isLoading}
+          resultURL={previewURL}
+          isPreviewLoading={
+            taskPreviewQuery.isLoading ||
+            (needsArkArtifact && artifactQuery.isLoading)
+          }
         />
       </section>
     </div>

@@ -78,7 +78,7 @@ type TaskTiming struct {
 	ExecutionSeconds *int `json:"execution_seconds,omitempty"`
 }
 
-// Timing 返回任务从提交到结束的总耗时，以及可观测到的排队和执行耗时。
+// Timing 返回任务从提交到结束的总耗时，以及可观测到的排队和生成耗时。
 // 开始时间缺失或时间顺序异常时，只返回总耗时，不伪造阶段拆分。
 func (t *Task) Timing() (int, TaskTiming, bool) {
 	if t == nil || (t.Status != TaskStatusSuccess && t.Status != TaskStatusFailure) || t.SubmitTime <= 0 || t.FinishTime < t.SubmitTime {

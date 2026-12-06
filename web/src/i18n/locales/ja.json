@@ -2613,7 +2613,7 @@
     "Expires {{time}}": "{{time}} に期限切れ",
     "Expires at": "有効期限",
     "Expires in": "期限まで",
-    "Execution time": "実行時間",
+    "Generation time": "生成時間",
     "Explicit cache storage charges": "明示的キャッシュの保存料金",
     "Export": "エクスポート",
     "Export logs": "ログをエクスポート",
