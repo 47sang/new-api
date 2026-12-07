@@ -20,9 +20,11 @@ var saveSemaphore = make(chan struct{}, 8)
 // 其余方法（Flush/Hijack/CloseNotify/Status/Size 等）由内嵌接口自动透传
 type responseRecorder struct {
 	gin.ResponseWriter
-	body        *bytes.Buffer
-	contentType string
-	mu          sync.Mutex
+	body             *bytes.Buffer
+	contentType      string
+	writeErr         error
+	handlerCompleted bool
+	mu               sync.Mutex
 }
 
 func newResponseRecorder(w gin.ResponseWriter) *responseRecorder {
@@ -48,17 +50,43 @@ func (r *responseRecorder) captureContentType() {
 func (r *responseRecorder) Write(b []byte) (int, error) {
 	r.mu.Lock()
 	r.captureContentType()
-	r.body.Write(b)
 	r.mu.Unlock()
-	return r.ResponseWriter.Write(b)
+	n, err := r.ResponseWriter.Write(b)
+	r.mu.Lock()
+	if n > 0 {
+		_, _ = r.body.Write(b[:n])
+	}
+	if err != nil || n != len(b) {
+		if r.writeErr == nil {
+			r.writeErr = err
+			if r.writeErr == nil {
+				r.writeErr = fmt.Errorf("short response write")
+			}
+		}
+	}
+	r.mu.Unlock()
+	return n, err
 }
 
 func (r *responseRecorder) WriteString(s string) (int, error) {
 	r.mu.Lock()
 	r.captureContentType()
-	r.body.WriteString(s)
 	r.mu.Unlock()
-	return r.ResponseWriter.WriteString(s)
+	n, err := r.ResponseWriter.WriteString(s)
+	r.mu.Lock()
+	if n > 0 {
+		_, _ = r.body.WriteString(s[:n])
+	}
+	if err != nil || n != len(s) {
+		if r.writeErr == nil {
+			r.writeErr = err
+			if r.writeErr == nil {
+				r.writeErr = fmt.Errorf("short response write")
+			}
+		}
+	}
+	r.mu.Unlock()
+	return n, err
 }
 
 func (r *responseRecorder) WriteHeader(code int) {
@@ -84,6 +112,12 @@ func (r *responseRecorder) ContentType() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.contentType
+}
+
+func (r *responseRecorder) hasWriteError() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.writeErr != nil
 }
 
 // isStreamingResponse 判断响应是否为流式（SSE）。
@@ -115,7 +149,7 @@ func isWebSocketRequest(c *gin.Context) bool {
 // saveRequestResponse 提取请求/响应内容并异步落库
 // 通过 defer 调用：正常结束与 handler 链 panic（被外层 CustomRecovery 捕获前）都会执行，
 // 保证出错的请求也能留下记录
-func saveRequestResponse(c *gin.Context, rec *responseRecorder, saveFunc func(requestId, requestBody, responseBody string, isStream bool, isCompleted bool, responseSize, statusCode int)) {
+func saveRequestResponse(c *gin.Context, rec *responseRecorder, handlerCompleted bool, saveFunc func(requestId, requestBody, responseBody string, isStream bool, isCompleted bool, responseSize, statusCode int)) {
 	requestId := c.GetString(common.RequestIdKey)
 	if requestId == "" {
 		return
@@ -139,8 +173,11 @@ func saveRequestResponse(c *gin.Context, rec *responseRecorder, saveFunc func(re
 	if !rec.isBinaryResponse() {
 		responseBody = rec.Body()
 		responseSize = rec.BodySize()
-		// 流式正常结束或非流式完整响应为 true；客户端中断时 context 会携带取消错误
-		isCompleted = c.Request.Context().Err() == nil
+		// 非流式响应要求 handler 正常返回且没有写失败；流式还需结合 context 取消。
+		isCompleted = handlerCompleted && !rec.hasWriteError()
+		if rec.isStreamingResponse() {
+			isCompleted = isCompleted && c.Request.Context().Err() == nil
+		}
 	}
 
 	statusCode := rec.Status()
@@ -192,8 +229,11 @@ func ResponseRecorderMiddleware(saveFunc func(requestId, requestBody, responseBo
 		rec := newResponseRecorder(c.Writer)
 		c.Writer = rec
 
-		defer saveRequestResponse(c, rec, saveFunc)
+		defer func() {
+			saveRequestResponse(c, rec, rec.handlerCompleted, saveFunc)
+		}()
 
 		c.Next()
+		rec.handlerCompleted = true
 	}
 }

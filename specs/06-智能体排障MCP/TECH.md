@@ -1,6 +1,6 @@
 # new-api 智能体排障 MCP 实施规范
 
-> 状态：待评审。
+> 状态：已批准，已实现；独立审查修复完成，SQLite/MySQL/PostgreSQL/ClickHouse 验证与隔离联调通过。
 >
 > 适用范围：`new-api` 服务端 MCP、关联标识、只读查询、系统日志、安全与验证。
 >
@@ -46,8 +46,11 @@ mcpagent/
 | `router/main.go` | 在 Web 路由兜底前增加一行 `mcpagent.Register(router)` |
 | `.env.example` | 增加 MCP 环境变量 |
 | `go.mod` / `go.sum` | 增加官方 Go MCP SDK 及必要依赖 |
+| `middleware/response_recorder.go` | 低冲突加法例外：仅跟踪 `Write` / `WriteString` 的写入字节数与错误，并据此修正完成态 |
+| `relay/channel/task/jsplugin/adaptor.go` | 低冲突加法例外：仅新增 `ListArtifactsContext`，旧 `ListArtifacts` 委托 `context.Background()` |
+| `service/billing_session.go` | 低冲突加法例外：仅将 `SubscriptionFunding.requestId` 优先取 `subscription_idempotency_key`，为空回退 `relayInfo.RequestId` |
 
-除以上文件外，现有文件原则上不得修改。新增关联标识中间件放入新文件 `middleware/request_id_inbound.go`，不修改 `middleware/request-id.go`。
+除以上文件外，现有文件原则上不得修改。新增关联标识中间件放入新文件 `middleware/request_id_inbound.go`，不修改 `middleware/request-id.go`。上述三处加法例外于 2026-12-06 经用户明确批准，只允许新增字段/方法或等价委托，不得重写现有业务逻辑。
 
 ### 2.3 禁止触碰的模块
 
@@ -105,9 +108,13 @@ mcpagent/
 
 - Seedream 发送 `X-Request-ID: <trace_id>`。
 - 新中间件优先读取 `X-Request-ID`。
-- 合法值必须为 8～128 个字符，仅允许字母、数字、点、下划线、冒号和连字符。
-- 合法则沿用；非法或缺失则调用 `common.NewRequestId()`。
+- 合法值必须为 8～40 个字符，仅允许字母、数字、点、下划线、冒号和连字符。
+- 合法则转换为网关请求号 `<trace_id>-<随机12位十六进制>`，总长不超过 53；每次 HTTP 尝试都重新随机生成，非法或缺失则调用 `common.NewRequestId()`。
+- 进程内活跃集合只用于极低概率随机碰撞的二次随机重试，不提供跨实例唯一性保证；请求结束释放。
+- 存在 `Authorization` 头时，中间件额外设置 Gin context key `subscription_idempotency_key`，值为 `SHA-256(trace_id + NUL + Authorization)` 的完整 64 位十六进制；无 `Authorization` 时不设置。
+- `SubscriptionFunding.requestId` 优先取 `subscription_idempotency_key`，为空回退 `relayInfo.RequestId`，从而保持订阅重试幂等而实际请求号全局唯一。
 - 同时写入 Gin context、请求 context、`X-Oneapi-Request-Id` 响应头和 `X-Request-ID` 响应头。
+- MCP 关闭时完全回退原有 `middleware.RequestId()` 行为：总是生成新号，且不新增 `X-Request-ID` 响应头。
 - 保留 `X-Oneapi-Request-Id` 是为了兼容 Seedream 现有日志读取逻辑。
 
 ### 4.2 安全规则
@@ -127,11 +134,13 @@ mcpagent/
 | `request_id` | 查日志与请求响应记录 |
 | `upstream_request_id` | 查日志，再取得网关请求号 |
 | `task_id` | 查任务，从安全执行快照取得 `request_id` |
-| `trace_id` | 按网关 `request_id` 查询 |
+| `trace_id` | 按 `request_id = trace_id` 或 `request_id LIKE trace_id-%` 查询，命中后使用完整网关请求号 |
 
 允许从 `Log.Other` 中仅解析 `task_id`、`session_id`，不得返回原始 `Other`。
 
 请求日志尚未落库时，使用 `service/inflight.TakeSnapshot()` 的只读快照按请求号判断在途状态；命中返回 `pending`，未命中返回 `not_found`。不得为了判断在途而修改现有注册表。
+
+诊断中的系统日志默认 `before=0`、`after=0`，只返回匹配行；仍保留 `truncated`、`scanned_files` 与 `logs_unavailable` 语义，无日志文件时整体返回 `logs_unavailable`，不得返回 `ok` 空列表。会话标识优先从日志安全关联字段读取，缺失时独立查询 `request_response_logs` 补齐；真实数据库错误返回 `query_failed`，不得吞成 `missing_links`。`trace_id` 未命中日志时，继续按 `trace_id-%` 前缀独立查询请求响应记录，命中则返回已有证据，未命中返回 `not_found`。`include_request_response=false` 时不返回请求响应记录对象，但仍可利用其 `session_id` 补齐会话关联并返回记录状态。
 
 ## 五、协议与鉴权
 
@@ -139,8 +148,9 @@ mcpagent/
 
 - 使用官方 Go SDK：`github.com/modelcontextprotocol/go-sdk/mcp`。
 - 使用 `mcp.NewStreamableHTTPHandler`。
-- 开启 `Stateless=true`、`JSONResponse=true`。
+- 开启 `Stateless=true`、`JSONResponse=true`、`PropagateRequestCancellation=true`。
 - 保留 SDK 默认主机头与本地回环地址防护。
+- 取消传播适用于 SDK 支持的 `2026-07-28` 及更新协议；旧协议版本仍受 SDK 的传播限制，不承诺旧协议客户端断开后立即取消工具执行。
 - 工具使用 `mcp.AddTool`，输入输出结构由 Go 类型推断并生成 JSON Schema。
 - 预期业务失败返回结构化状态；真正工具错误使用 SDK 错误结果并设置 `IsError=true`。
 
@@ -196,7 +206,7 @@ mcpagent/
 |---|---|---|---|
 | `window` | 字符串 | `24h` | 数据库：`1h` / `24h` / `7d`；系统日志：`1h` / `24h` |
 | `start_time` | 字符串 | 空 | ISO 8601，覆盖 `window` |
-| `end_time` | 字符串 | 空 | ISO 8601，不早于开始时间 |
+| `end_time` | 字符串 | 空 | ISO 8601，不早于开始时间；仅传 `end_time` 时按 `window` 向前回推开始时间 |
 | `limit` | 整数 | `20` | 1～100；系统日志 1～2000 |
 | `offset` | 整数 | `0` | 不小于 0 |
 | `q` | 字符串 | 空 | 最长 200 字 |
@@ -205,7 +215,7 @@ mcpagent/
 
 | 工具 | 输入 |
 |---|---|
-| `list_request_logs` | 通用参数、`model`、`channel_id`、`user_id`、`token_name`、`group`、`log_type`、`request_id`、`upstream_request_id` |
+| `list_request_logs` | 通用参数、`model`、`channel_id`、`user_id`、`token_name`、`group`、`log_type`、`request_id`、`upstream_request_id`、`cursor` |
 | `get_request_log` | `log_id` 或 `request_id`，二选一 |
 | `get_request_diagnosis` | `trace_id` / `request_id` / `upstream_request_id` / `task_id` / `log_id` 五选一、`include_system_logs`、`include_request_response` |
 | `get_error_summary` | 通用参数、`model`、`channel_id` |
@@ -217,7 +227,7 @@ mcpagent/
 | `list_channels` | `q`、`type`、`status`、`group`、`model`、`limit`、`offset` |
 | `get_channel` | `channel_id` |
 | `get_gateway_health` | 无 |
-| `search_system_logs` | 通用参数、`level`、`request_id`、`upstream_request_id`、`task_id`、`module`、`before`、`after` |
+| `search_system_logs` | 通用参数、`level`、`request_id`、`upstream_request_id`、`task_id`、`module`、`before`、`after`、`cursor` |
 
 枚举映射：
 
@@ -226,6 +236,14 @@ mcpagent/
 - 渠道 `status`：`all` / `enabled` / `disabled`。
 - 系统日志 `level`：`all` / `debug` / `info` / `warn` / `error` / `fatal`，输入不区分大小写。
 - `platform`、`action`、`module` 最长 64 个字符，不得拼接到 SQL 标识符。
+
+分页补充：
+
+- `get_error_summary` 对错误分组应用 `limit` 与 `offset`，存在后续分组时返回 `next_offset`。
+- `search_system_logs` 的 `offset` 作用于跨文件合并后的有序结果；达到行数或字节上限时继续探测是否还有下一条可返回记录，恰好等于上限且无后续记录时不误报截断。
+- `list_request_logs` 在 ClickHouse 使用稳定键集游标，游标携带完整排序元组 `created_at + request_id`；传入 `cursor` 后忽略 `offset`，避免并发写入导致重复或漏行。若检测到重复排序元组，明确返回 `query_failed` / `CURSOR_COLLISION`，不静默分页。
+- 系统日志游标携带文件名、行号与文件完成标记；`MaxFiles=1` 时可通过连续游标到达更旧文件。
+- 单条记录过大导致本页被缩为空时，`next_offset` 必须至少前进 1，避免分页死循环。
 
 ### 6.3 通用返回
 
@@ -268,6 +286,8 @@ mcpagent/
 
 `not_found`、`recording_disabled`、`logs_unavailable`、`truncated` 不属于工具错误；`query_failed`、`forbidden`、`rate_limited` 设置 `IsError=true`；`unauthorized` 在 HTTP 层返回 401。
 
+响应字节上限按最终 MCP 线报文计算：按 SDK 实际写入 `structuredContent` 与文本 `content` 的 JSON-RPC 外形估算，包含文本 content 的二次转义与协议开销，审计字节数使用同一口径。超限不得把 `query_failed`、`forbidden` 或 `rate_limited` 改写成 `truncated`，必须保留错误状态与 `IsError=true`。
+
 ## 七、数据访问
 
 ### 7.1 SQLite 纪律
@@ -296,6 +316,8 @@ mcpagent/
 
 - 任务号、上游任务号、平台、状态、进度、失败原因、渠道号、用户号、分组、动作、提交/开始/完成/更新时间、请求号、产物摘要。
 
+任务详情额外返回可安全提取的上游状态；无法取得时在 `missing_fields` 中写明 `upstream_status`。产物插件调用优先使用 `ListArtifactsContext(ctx, task)`，取消可传到插件；旧 `ListArtifacts` 委托 `context.Background()` 保持兼容。MCP 外层仍保留有界 goroutine 兜底，取消或超时立即释放调用方并发槽。
+
 渠道只返回：
 
 - 渠道号、名称、类型、状态、分组、模型、优先级、权重、响应时间、测试时间。
@@ -307,11 +329,18 @@ mcpagent/
 - `Channel.Key`、完整 `BaseURL`、`HeaderOverride`、`ParamOverride`。
 - 请求正文、响应正文、渠道凭据和上游凭据。
 
+ClickHouse 日志库不提供可跨查询稳定使用的 `log_id`，投影时省略该字段；按 `log_id` 查询 ClickHouse 必须明确返回不支持，不得伪造 `log_id=0`。
+
 ## 八、请求响应
 
 - 默认只返回元数据：请求号、状态码、是否流式、是否完成、响应大小、记录时间。
 - 只有 `include_body=true` 且 `MCP_AGENT_ALLOW_RAW_BODY=true` 时才读取并返回正文。
-- 正文超过安全上限时返回截断状态，不加载完整大正文。
+- 正文先在有界上限内完整读取并脱敏，再按 UTF-8 字节边界截断；严禁先在数据库截断再脱敏。
+- 正文大小按数据库字节函数计算：SQLite 使用 `LENGTH(CAST(... AS BLOB))`，MySQL/PostgreSQL 使用 `OCTET_LENGTH`；`include_body=false` 不计算正文长度。
+- 超过安全处理上限的正文直接折叠，不加载完整大字段；分块正文先有界还原，完整还原不标记截断，仅缺失、非法或超限时标记。
+- JSON 脱敏保留 `json.Number` 与 `json.RawMessage` 的数字文本，避免大整数精度损失；未闭合 JSON 敏感字段按文本规则遮住。
+- 文本或嵌套 JSON 字段发生截断时，必须把 `truncated=true` 传播到工具元数据。
+- 完成态以现有响应记录器为准：非流式要求 handler 正常返回且 `Write` / `WriteString` 无写错，流式同时结合 context 取消；MCP 忠实返回存储值，不再做 `2xx + size > 0` 推断。
 - Base64、内联图片、文件内容和超大工具参数默认折叠。
 - 记录不存在、已清理、ClickHouse 未建表或功能未开启时返回明确状态。
 
@@ -322,6 +351,7 @@ mcpagent/
 - 只读取 `common.LogDir` 下的 `.log` 文件。
 - 不接受调用者传入路径、文件名或通配符。
 - 跳过符号链接，真实路径必须位于日志目录内。
+- 文件状态读取或真实路径解析失败必须写入警告；无法返回任何日志时统一返回 `logs_unavailable`，不得静默跳过。
 
 ### 9.2 策略
 
@@ -330,6 +360,8 @@ mcpagent/
 - 单次最多 20 个文件、每文件最多 128 MiB。
 - 单次最多返回 2000 行或 512 KiB。
 - 前后上下文各最多 20 行。
+- 匹配行优先于前文上下文占用返回名额；跨文件结果按文件名与行号稳定排序后应用游标。
+- 开启 `before` 上下文时，游标位置取本页已返回的最大行号，不得回退到匹配行之前。
 - 客户端取消时停止读取。
 - 超限、轮转、删除、权限不足必须返回截断或 `logs_unavailable`。
 
@@ -350,7 +382,7 @@ mcpagent/
 - `ark-`、`sk-` 等密钥形态。
 - URL 令牌、密码、签名参数。
 - 数据库连接串口令。
-- 密码、验证码、手机号、令牌字段。
+- 密码、验证码、手机号、令牌字段，以及 `verification_code`、`verificationCode`、`captcha`、`otp`、`sms_code` 等验证码字段。
 - JSON 敏感键：`password`、`token`、`api_key`、`secret`、`authorization`、`cookie`。
 - Base64、内联图片和超大工具参数。
 
@@ -362,6 +394,8 @@ mcpagent/
 - 记录调用者、工具名、脱敏筛选条件、时间范围、结果数量、返回字节数、耗时、状态、实例标识。
 - 不记录令牌、原始正文、完整请求头和完整响应。
 - 审计失败只记录系统错误，不改变工具结果。
+
+SDK 在工具参数 schema 校验前会暴露请求摘要但不进入工具处理器；实现会为这类拒绝请求补写审计。受 SDK 调用顺序限制，schema 拒绝请求不进入工具限流计数器，避免在 `mcpagent` 内复制协议解析器；正常工具调用仍执行限流。
 
 ## 十一、JSON 与代码规范
 
@@ -405,8 +439,19 @@ ClickHouse 日志查询单独冒烟；无法运行时明确记录阻塞，不得
 ### 12.4 合并兼容验收
 
 - `git diff` 中现有文件只出现允许的装配改动。
-- `mcpagent/` 可独立删除；删除后仅需还原两处装配行和依赖即可恢复上游形态。
+- `mcpagent/` 可独立删除；删除后需还原两处装配行、三处白名单加法例外和依赖即可恢复上游形态。
 - 关闭 MCP 时，现有 API、中继、任务、计费和日志测试全部通过。
+
+### 12.5 实现与验证记录（2026-12-06）
+
+- 13 个只读工具、Streamable HTTP 无状态 JSON 响应、Bearer 鉴权、限流/并发/超时、审计与脱敏均已实现。
+- 官方 Go SDK 固定为 `github.com/modelcontextprotocol/go-sdk v1.9.0`。
+- 独立审查修复已覆盖：请求号命名空间与每次随机、独立订阅幂等键、验证码脱敏、正文先脱敏后字节截断、数字保真、分块有界还原、线报文预算、产物上下文取消、诊断会话补齐、ClickHouse 日志号省略与唯一键集游标、系统日志跨文件游标与截断探测、错误摘要分页、空页游标前进、空版本回退和任务上游状态。
+- 经明确批准的三处低冲突加法例外已落地：响应记录器跟踪真实写入错误；插件适配器新增 `ListArtifactsContext`；订阅构造优先使用独立幂等键。
+- `go test ./mcpagent/... ./middleware ./router ./relay/channel/task/jsplugin` 通过；定向 `go test -race` 通过。
+- 真实数据库矩阵通过：SQLite（独立主库/日志库）、MySQL 8.4.13、PostgreSQL 18.4；ClickHouse 25.8.33.6 日志查询冒烟通过。
+- 数据库矩阵仅使用显式隔离确认：PostgreSQL 与 ClickHouse 创建随机测试模式/数据库，MySQL 仅允许白名单专用库并生成唯一测试数据，不清理共享表。
+- 尚未部署到测试服务器，Seedream 到网关的真实端到端联调仍待执行。
 
 ## 十三、实施顺序
 

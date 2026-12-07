@@ -1094,14 +1094,21 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 }
 
 func (a *TaskAdaptor) ListArtifacts(task *model.Task) ([]channel.TaskArtifact, error) {
-	if !a.hasHook(context.Background(), "listArtifacts") {
+	return a.ListArtifactsContext(context.Background(), task)
+}
+
+func (a *TaskAdaptor) ListArtifactsContext(ctx context.Context, task *model.Task) ([]channel.TaskArtifact, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !a.hasHook(ctx, "listArtifacts") {
 		return nil, nil
 	}
-	ctx, err := taskArtifactContext(task)
+	hookContext, err := taskArtifactContext(task)
 	if err != nil {
 		return nil, err
 	}
-	listed, err := a.plugin.CallListArtifacts(context.Background(), ctx)
+	listed, err := a.plugin.CallListArtifacts(ctx, hookContext)
 	if err != nil {
 		var invalid *pluginruntime.ResultError
 		if errors.As(err, &invalid) {
