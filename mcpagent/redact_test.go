@@ -40,8 +40,21 @@ func TestRedactBodyPreservesLargeNumbersAndHandlesUnclosedJSON(t *testing.T) {
 	assert.Contains(t, unclosed, "已遮住")
 }
 
-func TestRedactBodyPropagatesNestedTextTruncation(t *testing.T) {
-	_, truncated := RedactBodyWithStatus(`{"message":"` + strings.Repeat("!", 5000) + `"}`)
+func TestRedactBodyPreservesNestedTextAboveLogLimit(t *testing.T) {
+	redacted, truncated := RedactBodyWithStatus(`{"message":"` + strings.Repeat("!", 70000) + `"}`)
+	assert.False(t, truncated)
+	assert.Greater(t, len(redacted), 65536)
+}
+
+func TestRedactBodyPreservesLargePlainText(t *testing.T) {
+	redacted, truncated := RedactBodyWithStatus(strings.Repeat("中", 30000))
+	assert.False(t, truncated)
+	assert.Greater(t, len(redacted), 65536)
+	assert.True(t, utf8.ValidString(redacted))
+}
+
+func TestRedactBodyTruncatesAboveSafetyLimit(t *testing.T) {
+	_, truncated := RedactBodyWithStatus(strings.Repeat("!", (1<<20)+1))
 	assert.True(t, truncated)
 }
 

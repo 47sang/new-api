@@ -29,6 +29,11 @@ var (
 	verificationCNPattern  = regexp.MustCompile(`((?:验证码|校验码)\s*[:：=]\s*)[^\s,;，；]+`)
 )
 
+const (
+	maxTextBytes    = 4096
+	maxRawBodyBytes = 1 << 20
+)
+
 // RedactText 对日志、错误摘要和自由文本做统一脱敏，并按字节安全限制长度。
 func RedactText(value string) string {
 	redacted, _ := redactTextWithStatus(value)
@@ -36,10 +41,18 @@ func RedactText(value string) string {
 }
 
 func redactTextWithStatus(value string) (string, bool) {
+	return redactTextWithLimit(value, maxTextBytes)
+}
+
+func redactBodyTextWithStatus(value string) (string, bool) {
+	return redactTextWithLimit(value, maxRawBodyBytes)
+}
+
+func redactTextWithLimit(value string, limit int) (string, bool) {
 	if value == "" {
 		return "", false
 	}
-	truncated := len(value) > 4096
+	truncated := len(value) > limit
 	value = privateKeyPattern.ReplaceAllString(value, "已遮住")
 	value = dataImagePattern.ReplaceAllString(value, "[已折叠：内联图片]")
 	value = blobPlaceholderPattern.ReplaceAllString(value, "[已折叠：Base64载荷]")
@@ -55,7 +68,7 @@ func redactTextWithStatus(value string) (string, bool) {
 	value = verificationPattern.ReplaceAllString(value, "${1}已遮住")
 	value = verificationCNPattern.ReplaceAllString(value, "${1}已遮住")
 	value = jsonSecretPattern.ReplaceAllString(value, `${1}"已遮住"`)
-	return truncateUTF8Bytes(value, 4096), truncated
+	return truncateUTF8Bytes(value, limit), truncated
 }
 
 // RedactBody 优先按 JSON 原始结构脱敏，保留 json.Number/RawMessage 的数字文本；
@@ -69,22 +82,26 @@ func RedactBodyWithStatus(value string) (string, bool) {
 	if value == "" {
 		return "", false
 	}
-	if redacted, nestedTruncated, err := redactJSONRaw([]byte(value)); err == nil {
-		truncated := nestedTruncated || len(redacted) > 65536
-		return truncateUTF8Bytes(string(redacted), 65536), truncated
+	if redacted, nestedTruncated, err := redactJSONRawWithLimit([]byte(value), maxRawBodyBytes); err == nil {
+		truncated := nestedTruncated || len(redacted) > maxRawBodyBytes
+		return truncateUTF8Bytes(string(redacted), maxRawBodyBytes), truncated
 	}
-	return redactTextWithStatus(value)
+	return redactBodyTextWithStatus(value)
 }
 
 func redactJSONRaw(data []byte) ([]byte, bool, error) {
+	return redactJSONRawWithLimit(data, maxTextBytes)
+}
+
+func redactJSONRawWithLimit(data []byte, textLimit int) ([]byte, bool, error) {
 	var raw json.RawMessage
 	if err := common.Unmarshal(data, &raw); err != nil {
 		return nil, false, err
 	}
-	return redactRawValue(raw, 0)
+	return redactRawValue(raw, 0, textLimit)
 }
 
-func redactRawValue(raw json.RawMessage, depth int) (json.RawMessage, bool, error) {
+func redactRawValue(raw json.RawMessage, depth int, textLimit int) (json.RawMessage, bool, error) {
 	if depth > 64 {
 		return nil, false, &json.UnsupportedValueError{Str: "JSON nesting is too deep"}
 	}
@@ -120,7 +137,7 @@ func redactRawValue(raw json.RawMessage, depth int) (json.RawMessage, bool, erro
 				buffer.WriteString(`"已遮住"`)
 				continue
 			}
-			value, valueTruncated, err := redactRawValue(object[key], depth+1)
+			value, valueTruncated, err := redactRawValue(object[key], depth+1, textLimit)
 			if err != nil {
 				return nil, false, err
 			}
@@ -141,7 +158,7 @@ func redactRawValue(raw json.RawMessage, depth int) (json.RawMessage, bool, erro
 			if i > 0 {
 				buffer.WriteByte(',')
 			}
-			value, valueTruncated, err := redactRawValue(array[i], depth+1)
+			value, valueTruncated, err := redactRawValue(array[i], depth+1, textLimit)
 			if err != nil {
 				return nil, false, err
 			}
@@ -155,7 +172,7 @@ func redactRawValue(raw json.RawMessage, depth int) (json.RawMessage, bool, erro
 		if err := common.Unmarshal(trimmed, &value); err != nil {
 			return nil, false, err
 		}
-		redacted, truncated := redactTextWithStatus(value)
+		redacted, truncated := redactTextWithLimit(value, textLimit)
 		encoded, err := common.Marshal(redacted)
 		return json.RawMessage(encoded), truncated, err
 	default:

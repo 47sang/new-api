@@ -15,7 +15,7 @@ func (a *Agent) getRequestResponse(ctx context.Context, input GetRequestResponse
 	if input.IncludeBody && !a.cfg.AllowRawBody {
 		return errorEnvelope(StatusForbidden, "RAW_BODY_DISABLED", "服务端未允许查询原始正文", meta)
 	}
-	maxBodyBytes := min(65536, max(256, a.cfg.MaxResponseBytes/4))
+	maxBodyBytes := min(maxRawBodyBytes, max(256, a.cfg.MaxResponseBytes))
 	item, err := store.GetRequestResponse(ctx, input.RequestID, input.IncludeBody, maxBodyBytes)
 	if errors.Is(err, store.ErrRecordingDisabled) {
 		return Envelope{Status: StatusRecordingDisabled, Meta: meta}

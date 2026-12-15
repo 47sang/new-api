@@ -55,7 +55,7 @@ func LoadConfig() (Config, error) {
 		KnownInstanceIDs:      splitInstanceIDs(os.Getenv("MCP_AGENT_KNOWN_INSTANCE_IDS")),
 		RateLimitPerMinute:    envPositiveInt("MCP_AGENT_RATE_LIMIT_PER_MINUTE", 60),
 		MaxConcurrency:        envPositiveInt("MCP_AGENT_MAX_CONCURRENCY", 4),
-		MaxResponseBytes:      envPositiveInt("MCP_AGENT_MAX_RESPONSE_BYTES", 262144),
+		MaxResponseBytes:      envPositiveInt("MCP_AGENT_MAX_RESPONSE_BYTES", 1048576),
 		SystemLogMaxLines:     envPositiveInt("MCP_AGENT_SYSTEM_LOG_MAX_LINES", 2000),
 		SystemLogMaxBytes:     envPositiveInt("MCP_AGENT_SYSTEM_LOG_MAX_BYTES", 524288),
 		SystemLogMaxFiles:     envPositiveInt("MCP_AGENT_SYSTEM_LOG_MAX_FILES", 20),

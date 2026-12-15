@@ -91,7 +91,7 @@ func setupTestDatabases(t *testing.T) {
 func testConfig() Config {
 	return Config{
 		Enabled: true, Token: testToken, InstanceID: "node-1", KnownInstanceIDs: []string{"node-1"},
-		RateLimitPerMinute: 1000, MaxConcurrency: 4, MaxResponseBytes: 262144,
+		RateLimitPerMinute: 1000, MaxConcurrency: 4, MaxResponseBytes: 1048576,
 		SystemLogMaxLines: 2000, SystemLogMaxBytes: 524288, SystemLogMaxFiles: 20,
 		SystemLogMaxFileBytes: 134217728, DBTimeout: 10 * time.Second,
 	}

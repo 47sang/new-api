@@ -194,6 +194,27 @@ func TestRequestResponseBodyTruncationRespectsResponseCap(t *testing.T) {
 	assert.LessOrEqual(t, len(recorder.Body.Bytes()), cfg.MaxResponseBytes)
 }
 
+func TestRequestResponseReturnsLargeRequestAndStreamResponse(t *testing.T) {
+	setupTestDatabases(t)
+	requestBody := `{"messages":[{"role":"system","content":"` + strings.Repeat("中", 30000) + `"}]}`
+	responseBody := "data: " + strings.Repeat("中", 30000) + "\n\n"
+	require.NoError(t, model.LOG_DB.Model(&model.RequestResponseLog{}).
+		Where("request_id = ?", "request-12345").
+		Updates(map[string]any{"request_body": requestBody, "response_body": responseBody, "response_size": len(responseBody)}).Error)
+
+	cfg := testConfig()
+	cfg.AllowRawBody = true
+	engine, _ := newTestHTTPAgent(t, cfg)
+	envelope, isError, _ := callToolHTTP(t, engine, testToken, "get_request_response", map[string]any{"request_id": "request-12345", "include_body": true})
+	require.False(t, isError)
+	require.Equal(t, StatusOK, envelope.Status)
+	body := decodeToolData[store.RequestResponse](t, envelope)
+	assert.False(t, body.Truncated)
+	assert.Greater(t, len(body.RequestBody), 65536)
+	assert.Greater(t, len(body.ResponseBody), 65536)
+	assert.Contains(t, body.ResponseBody, "data: ")
+}
+
 func TestRequestBodyLimitCountsBytes(t *testing.T) {
 	setupTestDatabases(t)
 	require.NoError(t, model.LOG_DB.Model(&model.RequestResponseLog{}).Where("request_id = ?", "request-12345").Update("request_body", strings.Repeat("中", 400000)).Error)

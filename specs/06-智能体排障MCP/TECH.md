@@ -173,7 +173,7 @@ mcpagent/
 | `MCP_AGENT_KNOWN_INSTANCE_IDS` | 空 | 多实例已知节点清单 |
 | `MCP_AGENT_RATE_LIMIT_PER_MINUTE` | `60` | 单实例、单令牌每分钟上限 |
 | `MCP_AGENT_MAX_CONCURRENCY` | `4` | 单实例同时执行的工具调用上限 |
-| `MCP_AGENT_MAX_RESPONSE_BYTES` | `262144` | 响应 256 KiB |
+| `MCP_AGENT_MAX_RESPONSE_BYTES` | `1048576` | 响应 1 MiB |
 | `MCP_AGENT_SYSTEM_LOG_MAX_LINES` | `2000` | 系统日志行数上限 |
 | `MCP_AGENT_SYSTEM_LOG_MAX_BYTES` | `524288` | 系统日志返回 512 KiB |
 | `MCP_AGENT_SYSTEM_LOG_MAX_FILES` | `20` | 单次扫描文件数上限 |
@@ -335,6 +335,7 @@ ClickHouse 日志库不提供可跨查询稳定使用的 `log_id`，投影时省
 
 - 默认只返回元数据：请求号、状态码、是否流式、是否完成、响应大小、记录时间。
 - 只有 `include_body=true` 且 `MCP_AGENT_ALLOW_RAW_BODY=true` 时才读取并返回正文。
+- 普通日志与错误摘要仍保持 4 KiB 上限；请求/响应正文（JSON 与 SSE 文本）上限为 1 MiB，超出时返回 `truncated=true`。
 - 正文先在有界上限内完整读取并脱敏，再按 UTF-8 字节边界截断；严禁先在数据库截断再脱敏。
 - 正文大小按数据库字节函数计算：SQLite 使用 `LENGTH(CAST(... AS BLOB))`，MySQL/PostgreSQL 使用 `OCTET_LENGTH`；`include_body=false` 不计算正文长度。
 - 超过安全处理上限的正文直接折叠，不加载完整大字段；分块正文先有界还原，完整还原不标记截断，仅缺失、非法或超限时标记。
